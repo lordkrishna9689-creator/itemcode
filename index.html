@@ -150,7 +150,7 @@
         </div>
         <div>
           <h1 class="text-lg sm:text-xl font-bold tracking-tight leading-tight">ERP Assembly BOP Finder</h1>
-          <p class="text-xs text-slate-400">Upload Raw BOM Export &bull; Instant BOP Breakdown &bull; Print Ready</p>
+          <p class="text-xs text-slate-400">Upload or Paste Raw BOM Export &bull; Instant BOP Breakdown &bull; Print Ready</p>
         </div>
       </div>
 
@@ -164,7 +164,7 @@
           <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
           </svg>
-          <span>Upload / Update Excel</span>
+          <span>Upload / Paste Data</span>
         </button>
       </div>
     </div>
@@ -191,7 +191,7 @@
       </div>
 
       <div class="p-5 grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
-        <!-- Drag & Drop Upload Box -->
+        <!-- Drag & Drop Upload Box + Paste Box -->
         <div class="lg:col-span-2">
           <label id="dropZone" for="excelFileInput" class="flex flex-col items-center justify-center w-full h-40 border-2 border-dashed border-slate-300 hover:border-blue-500 bg-slate-50 hover:bg-blue-50/40 rounded-xl cursor-pointer transition p-4 text-center">
             <svg class="w-9 h-9 text-blue-600 mb-2" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
@@ -201,6 +201,25 @@
             <p class="text-xs text-slate-500 mt-1">Supports <span class="font-semibold">.xlsx, .xls, .csv</span> &bull; Automatically saved in browser memory for future sessions</p>
             <input id="excelFileInput" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
           </label>
+
+          <!-- Paste option -->
+          <div class="mt-3">
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="pasteArea" class="text-xs font-semibold text-slate-700">
+                &hellip;or paste data copied from Excel <span class="font-normal text-slate-500">(include the header row)</span>
+              </label>
+              <button id="clearPasteBtn" type="button" class="text-xs font-semibold text-slate-500 hover:text-slate-800">Clear</button>
+            </div>
+            <textarea id="pasteArea" rows="5" spellcheck="false"
+              placeholder="In Excel: select all cells including the header row, press Ctrl+C, then click here and press Ctrl+V"
+              class="w-full px-3 py-2 bg-slate-50 border border-slate-300 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20 rounded-xl text-xs font-mono-code outline-none transition whitespace-pre"></textarea>
+            <div class="mt-2 flex items-center gap-3">
+              <button id="loadPasteBtn" type="button" class="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold px-5 py-2 rounded-xl shadow-sm transition text-sm">
+                Load Pasted Data
+              </button>
+              <span id="pasteInfo" class="text-xs text-slate-500">Ctrl+Enter also loads</span>
+            </div>
+          </div>
         </div>
 
         <!-- Template Mapping & Smart Parsing Options -->
@@ -419,7 +438,7 @@
       </div>
       <h3 class="text-base font-bold text-slate-800">Ready to Search Assembly BOP Items</h3>
       <p class="text-sm text-slate-500 max-w-md mx-auto">
-        Upload your ERP Excel export above (or click <strong>"Load Sample Data"</strong> to test immediately), then search any Assembly code like <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700 font-mono-code">0029725</code>.
+        Upload or paste your ERP Excel export above (or click <strong>"Load Sample Data"</strong> to test immediately), then search any Assembly code like <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700 font-mono-code">0029725</code>.
       </p>
     </section>
 
@@ -1254,7 +1273,7 @@
       function executeDirectSearch() {
         const q = cleanCellText(assemblySearchInput.value).toLowerCase();
         if (!searchableParents.length) {
-          showToast('Please upload your ERP Excel database first.', 'error');
+          showToast('Please upload or paste your ERP data first.', 'error');
           return;
         }
         if (!q) {
@@ -1291,7 +1310,7 @@
       // All Assemblies button: show every assembly's BOP items at once
       allAsmBtn.addEventListener('click', () => {
         if (!searchableParents.length) {
-          showToast('Please upload your ERP Excel database first.', 'error');
+          showToast('Please upload or paste your ERP data first.', 'error');
           return;
         }
         allMode = true;
@@ -1474,9 +1493,6 @@
 
       // =====================================================================
       // BOM EDITOR ADD-ON
-      // PASTE THIS WHOLE BLOCK INSIDE YOUR SCRIPT, on the line just ABOVE:
-      //      initFromIndexedDB();
-      // (it must stay inside the (function () { ... })(); wrapper)
       // =====================================================================
       (function setupBomEditor() {
         const TYPE_OPTIONS = ['BOP', 'SUB ASSEMBLY'];
@@ -1949,6 +1965,67 @@
         keys.forEach(k => selectedAsm.add(k));   // pre-tick so "Print Selected" works straight away
         renderBopTable();
         resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+
+      // =====================================================================
+      // PASTE DATA: load BOM straight from text copied out of Excel
+      // =====================================================================
+      const pasteArea = document.getElementById('pasteArea');
+      const loadPasteBtn = document.getElementById('loadPasteBtn');
+      const clearPasteBtn = document.getElementById('clearPasteBtn');
+      const pasteInfo = document.getElementById('pasteInfo');
+
+      // Small delimited-text parser (handles "quoted cells" with tabs/newlines/commas)
+      function parseDelimited(text, delim) {
+        const rows = [];
+        let row = [], cell = '', inQuotes = false;
+        for (let i = 0; i < text.length; i++) {
+          const ch = text[i];
+          if (inQuotes) {
+            if (ch === '"') {
+              if (text[i + 1] === '"') { cell += '"'; i++; }
+              else inQuotes = false;
+            } else cell += ch;
+          } else if (ch === '"' && cell === '') {
+            inQuotes = true;
+          } else if (ch === delim) {
+            row.push(cell); cell = '';
+          } else if (ch === '\n' || ch === '\r') {
+            if (ch === '\r' && text[i + 1] === '\n') i++;
+            row.push(cell); cell = '';
+            rows.push(row); row = [];
+          } else cell += ch;
+        }
+        if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+        // drop fully empty rows
+        return rows.filter(r => r.some(c => String(c).trim() !== ''));
+      }
+
+      function loadPastedData() {
+        const text = pasteArea.value;
+        if (!text.trim()) {
+          showToast('Paste your Excel data into the box first.', 'error');
+          return;
+        }
+        // Excel copies as tab-separated; fall back to comma if no tabs found
+        const delim = text.includes('\t') ? '\t' : ',';
+        const rows2D = parseDelimited(text, delim);
+        if (rows2D.length < 2) {
+          showToast('Pasted data needs a header row plus at least one data row.', 'error');
+          return;
+        }
+        processSheetRows(rows2D, 'Pasted Data');
+        pasteInfo.textContent = `Loaded ${rows2D.length - 1} rows from pasted data.`;
+      }
+
+      loadPasteBtn.addEventListener('click', loadPastedData);
+      pasteArea.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); loadPastedData(); }
+      });
+      clearPasteBtn.addEventListener('click', () => {
+        pasteArea.value = '';
+        pasteInfo.textContent = 'Ctrl+Enter also loads';
+        pasteArea.focus();
       });
 
       initFromIndexedDB();
